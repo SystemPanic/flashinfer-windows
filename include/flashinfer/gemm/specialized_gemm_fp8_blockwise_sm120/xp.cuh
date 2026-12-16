@@ -27,6 +27,7 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <cstring>
 
 namespace xp_impl {
 
@@ -64,7 +65,7 @@ template <bool WT>
 __device__ __forceinline__ void stPair(__nv_bfloat16* p, float a, float b) {
   const __nv_bfloat162 h = __floats2bfloat162_rn(a, b);
   unsigned u;
-  __builtin_memcpy(&u, &h, 4);
+  memcpy(&u, &h, 4);
   if constexpr (WT)
     asm volatile("st.global.wt.b32 [%0], %1;" ::"l"(p), "r"(u) : "memory");
   else
@@ -74,7 +75,7 @@ template <bool WT>
 __device__ __forceinline__ void stOne(__nv_bfloat16* p, float a) {
   const __nv_bfloat16 h = __float2bfloat16_rn(a);
   unsigned short u;
-  __builtin_memcpy(&u, &h, 2);
+  memcpy(&u, &h, 2);
   if constexpr (WT)
     asm volatile("st.global.wt.b16 [%0], %1;" ::"l"(p), "h"(u) : "memory");
   else

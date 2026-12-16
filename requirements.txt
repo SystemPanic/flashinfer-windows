@@ -47,7 +47,7 @@ nccl4py>=0.4.1; sys_platform != "win32"
 ninja
 numpy
 nvidia-cudnn-frontend>=1.33.0
-nvidia-cutlass-dsl>=4.8.0
+nvidia-cutlass-dsl>=4.9.0
 nvidia-ml-py
 packaging>=24.2
 portalocker[win32]>=4.4.2

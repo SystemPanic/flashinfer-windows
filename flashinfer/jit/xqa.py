@@ -162,8 +162,13 @@ def gen_xqa_module(
     # Suffix the URI only when ragged Q actually changes the compile flags
     # (i.e. it suppressed the SPEC_Q_SEQ_LEN specialization above).
     ragged_suffix = "_ragged_q" if ragged_changes_flags else ""
+    uri = f"xqa_input_{filename_safe_dtype_map[input_dtype]}_kv_cache_{filename_safe_dtype_map[kv_cache_dtype]}_output_{filename_safe_dtype_map[output_dtype]}_page_size_{page_size}_head_dim_{head_dim}_head_group_ratio_{head_group_ratio}_use_sliding_window_{use_sliding_window}_use_spec_dec_{use_spec_dec}_spec_q_seq_len_{q_seq_len}{ragged_suffix}"
+    if is_windows:
+        # Shortened for MAX_PATH, like get_xqa_mla_uri below; Linux names are unchanged.
+        ragged_suffix = "_rq" if ragged_changes_flags else ""
+        uri = f"x{filename_safe_dtype_map[input_dtype]}k{filename_safe_dtype_map[kv_cache_dtype]}o{filename_safe_dtype_map[output_dtype]}p{page_size}h{head_dim}g{head_group_ratio}w{use_sliding_window}d{use_spec_dec}l{q_seq_len}{ragged_suffix}"
     return gen_jit_spec(
-        f"xqa_input_{filename_safe_dtype_map[input_dtype]}_kv_cache_{filename_safe_dtype_map[kv_cache_dtype]}_output_{filename_safe_dtype_map[output_dtype]}_page_size_{page_size}_head_dim_{head_dim}_head_group_ratio_{head_group_ratio}_use_sliding_window_{use_sliding_window}_use_spec_dec_{use_spec_dec}_spec_q_seq_len_{q_seq_len}{ragged_suffix}",
+        uri,
         sources,
         extra_cuda_cflags=xqa_nvcc_flags
         + sm_nvcc_flags

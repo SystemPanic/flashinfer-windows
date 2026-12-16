@@ -23,6 +23,7 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <cstring>
 
 namespace g5_impl {
 
@@ -66,7 +67,7 @@ __device__ __forceinline__ float ldf(const float* p) {
 __device__ __forceinline__ void stY(__nv_bfloat16* p, float v) {
   const __nv_bfloat16 b = __float2bfloat16_rn(v);
   unsigned short u;
-  __builtin_memcpy(&u, &b, 2);
+  memcpy(&u, &b, 2);
   __stwt(reinterpret_cast<unsigned short*>(p), u);
 }
 

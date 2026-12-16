@@ -206,40 +206,82 @@ from .fused_moe import (
     gen_alphamoe_nvfp4_sm100_module as gen_alphamoe_nvfp4_sm100_module,
 )
 
-if platform.system() == "Windows":
-    cuda_path = None
-    if os.environ.get("CUDA_HOME"):
-        cuda_path = os.environ.get("CUDA_HOME")
-    elif os.environ.get("CUDA_ROOT"):
-        cuda_path = os.environ.get("CUDA_ROOT")
-    elif os.environ.get("CUDA_PATH"):
-        cuda_path = os.environ.get("CUDA_PATH")
-    elif os.environ.get("CUDA_LIB_PATH"):
-        cuda_path = os.path.abspath(
-            os.path.join(os.environ.get("CUDA_LIB_PATH"), "..", "..")
-        )
-    else:
-        cuda_path = f"C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v{torch.version.cuda}"
 
-    if cuda_path and os.path.exists(cuda_path) and torch.version.cuda:
-        cudart_version = torch.version.cuda.split(".")[0]
-        if cudart_version < "12":
-            cudart_version += "0"
-        cuda_arch = (
-            "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-        )
-        arch_bin_path = os.path.join(cuda_path, "bin", cuda_arch)
-        dll_bin_path = (
-            arch_bin_path
-            if os.path.exists(arch_bin_path)
-            else os.path.join(cuda_path, "bin")
-        )
-        cudart_dll = os.path.join(dll_bin_path, f"cudart64_{cudart_version}.dll")
-        if os.path.exists(cudart_dll):
-            ctypes.CDLL(cudart_dll, mode=ctypes.RTLD_GLOBAL)
-else:
-    cuda_lib_path = os.environ.get(
-        "CUDA_LIB_PATH", "/usr/local/cuda/targets/x86_64-linux/lib/"
+def _load_windows_cudart() -> None:
+    """Preload the toolkit's cudart DLL, if there is one (AOT-only installs need no toolkit)."""
+    import glob
+    import warnings
+
+    if not torch.version.cuda:
+        return
+
+    cuda_path = None
+    for var in ("CUDA_HOME", "CUDA_ROOT", "CUDA_PATH"):
+        if os.environ.get(var):
+            cuda_path = os.environ[var]
+            break
+    else:
+        if os.environ.get("CUDA_LIB_PATH"):
+            # CUDA_LIB_PATH usually points at <root>\lib\x64 or <root>\lib\arm64
+            cuda_path = os.path.abspath(
+                os.path.join(os.environ["CUDA_LIB_PATH"], "..", "..")
+            )
+        else:
+            cuda_path = (
+                "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\"
+                f"v{torch.version.cuda}"
+            )
+    if not os.path.isdir(cuda_path):
+        return
+
+    arch = env.windows_lib_arch()
+    subdirs = (
+        ("bin\\arm64", "bin\\aarch64", "bin")
+        if arch == "arm64"
+        else ("bin\\x64", "bin")
     )
+    bin_dirs = [
+        os.path.join(cuda_path, subdir)
+        for subdir in subdirs
+        if os.path.isdir(os.path.join(cuda_path, subdir))
+    ]
+
+    major = int(torch.version.cuda.split(".")[0])
+    # CUDA >= 12: cudart64_12.dll; CUDA 11: cudart64_110.dll
+    suffix = str(major) if major >= 12 else f"{major}0"
+    names = (f"cudart64_{suffix}.dll", f"cudart_{suffix}.dll")
+    for bin_dir in bin_dirs:
+        candidates = [os.path.join(bin_dir, name) for name in names]
+        # Fallback: whatever cudart DLL the toolkit ships for this architecture
+        candidates += sorted(glob.glob(os.path.join(bin_dir, "cudart*.dll")))
+        for dll in candidates:
+            if os.path.isfile(dll):
+                # Let dependent CUDA DLLs resolve from the same directory
+                os.add_dll_directory(bin_dir)
+                ctypes.CDLL(dll, mode=ctypes.RTLD_GLOBAL)
+                return
+
+    warnings.warn(
+        f"No {arch} cudart DLL for CUDA {torch.version.cuda} was found under {cuda_path} "
+        f"(searched: {', '.join(bin_dirs) or 'no bin directories'}); FlashInfer modules may "
+        "fail to load. Set CUDA_PATH to a matching CUDA toolkit.",
+        stacklevel=2,
+    )
+
+
+def _default_linux_cuda_lib_path() -> str:
+    if platform.machine().lower() in ("aarch64", "arm64"):
+        for target in ("sbsa-linux", "aarch64-linux"):
+            path = f"/usr/local/cuda/targets/{target}/lib/"
+            if os.path.isdir(path):
+                return path
+        return "/usr/local/cuda/targets/sbsa-linux/lib/"
+    return "/usr/local/cuda/targets/x86_64-linux/lib/"
+
+
+if platform.system() == "Windows":
+    _load_windows_cudart()
+else:
+    cuda_lib_path = os.environ.get("CUDA_LIB_PATH", _default_linux_cuda_lib_path())
     if os.path.exists(f"{cuda_lib_path}/libcudart.so.12"):
         ctypes.CDLL(f"{cuda_lib_path}/libcudart.so.12", mode=ctypes.RTLD_GLOBAL)

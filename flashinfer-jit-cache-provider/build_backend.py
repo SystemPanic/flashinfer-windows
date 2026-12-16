@@ -62,6 +62,9 @@ def _ensure_build_inputs() -> None:
                 f"git stderr: {result.stderr.decode().strip()}"
             )
 
+    if platform.system() == "Windows":
+        _apply_windows_cutlass_patch()
+
     import importlib.util
 
     backend_spec = importlib.util.spec_from_file_location(
@@ -72,6 +75,29 @@ def _ensure_build_inputs() -> None:
     main_build_backend = importlib.util.module_from_spec(backend_spec)
     backend_spec.loader.exec_module(main_build_backend)
     main_build_backend._create_data_dir(use_symlinks=True)
+
+
+def _apply_windows_cutlass_patch() -> None:
+    """Apply the port's CUTLASS stride.hpp patch, if it is there and not applied yet.
+
+    The spdlog format.h patch of earlier ports is gone: build_backend.py and the JIT
+    include overlay (flashinfer/jit/spdlog_patch.py) carry that fix.
+    """
+    patch_path = Path(__file__).resolve().parent / "windows_patch_stride.patch"
+    cutlass_dir = PROJECT_ROOT / "3rdparty" / "cutlass"
+    if not patch_path.is_file() or not cutlass_dir.is_dir():
+        print(f"CUTLASS patch skipped ({patch_path.name} or {cutlass_dir} not found)")
+        return
+    check = subprocess.run(
+        ["git", "apply", "--check", str(patch_path)],
+        cwd=cutlass_dir,
+        capture_output=True,
+    )
+    if check.returncode != 0:
+        print("CUTLASS patch already applied or in conflict, skipping")
+        return
+    subprocess.run(["git", "apply", str(patch_path)], cwd=cutlass_dir, check=True)
+    print(f"Applied {patch_path.name}")
 
 
 def _write_provider_manifest(jit_cache_dir: Path) -> None:
@@ -108,7 +134,12 @@ def _build_aot_modules(verbose: bool = True) -> None:
     from flashinfer import aot
 
     jit_cache_dir = PROVIDER_SOURCE_DIR / "jit_cache"
-    build_dir = PROJECT_ROOT / "build" / "aot-providers" / config.provider_tag
+    if platform.system() == "Windows":
+        # A short root at the drive: object paths must stay under MAX_PATH.
+        system_drive = os.getenv("SYSTEMDRIVE", "C:")
+        build_dir = Path(f"{system_drive}/_fib/{config.provider_tag}")
+    else:
+        build_dir = PROJECT_ROOT / "build" / "aot-providers" / config.provider_tag
     aot.compile_and_package_modules(
         out_dir=jit_cache_dir,
         build_dir=build_dir,

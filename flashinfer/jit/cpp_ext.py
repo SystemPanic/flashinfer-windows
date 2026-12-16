@@ -111,6 +111,36 @@ def is_cuda_version_at_least(version_str: str) -> bool:
     return get_cuda_version() >= _cuda_version_requirement(version_str)
 
 
+def _msvc_tensor_map_align_macro_is_64(header: bytes, declaration: bytes) -> bool:
+    """Whether cuda.h aligns CUtensorMap through a macro that is already 64 under MSVC.
+
+    Some CUDA 13 headers select the alignment themselves::
+
+        #if defined(_MSC_VER)
+          #define TENSOR_MAP_ALIGN 64
+        #else
+          #define TENSOR_MAP_ALIGN 128
+        #endif
+
+    The block may stand before the struct or inside it, ahead of the alignas.
+    ``header`` is the text of cuda.h up to the end of the declaration.
+    """
+    macros = set(re.findall(rb"\b(?:alignas|_Alignas)\(\s*([^)]*?)\s*\)", declaration))
+    if len(macros) != 1:
+        return False
+    macro = macros.pop()
+    if re.fullmatch(rb"[A-Za-z_]\w*", macro) is None:
+        return False
+    return (
+        re.search(
+            rb"#\s*(?:if\s+defined\s*\(\s*_MSC_VER\s*\)|ifdef\s+_MSC_VER)\s*"
+            rb"#\s*define\s+" + macro + rb"\s+64\s*#\s*(?:else|endif)\b",
+            header,
+        )
+        is not None
+    )
+
+
 @functools.cache
 def get_cuda_include_overlay(cuda_home: str) -> Optional[Path]:
     """Create a Windows CUDA 13 CUtensorMap alignment overlay when needed."""
@@ -130,6 +160,8 @@ def get_cuda_include_overlay(cuda_home: str) -> Optional[Path]:
     declaration = content[struct_start:struct_end]
 
     if b"alignas(64)" in declaration and b"_Alignas(64)" in declaration:
+        return None
+    if _msvc_tensor_map_align_macro_is_64(content[:struct_end], declaration):
         return None
     if (
         declaration.count(b"alignas(128)") != 1
@@ -427,6 +459,9 @@ def build_cuda_cflags(
     cuda_cflags: List[str] = []
     cc_env = os.environ.get("CC")
     if cc_env is not None:
+        if is_windows and not cc_env.startswith('"'):
+            # cl.exe normally lives under "C:\\Program Files\\...".
+            cc_env = f'"{cc_env}"'
         cuda_cflags += ["-ccbin", cc_env]
     cuda_cflags += [
         "$common_cuda_flags",
@@ -471,6 +506,39 @@ def build_cuda_cflags(
     return cuda_cflags
 
 
+@functools.cache
+def get_tvm_ffi_lib_dir() -> Path:
+    """Folder holding tvm_ffi's import library (tvm_ffi.lib on Windows).
+
+    Asks tvm_ffi where its library is when it can tell, and falls back to the
+    ``lib`` folder of the installed package.
+    """
+    find_implib = getattr(tvm_ffi.libinfo, "find_windows_implib", None)
+    if is_windows and find_implib is not None:
+        try:
+            return Path(find_implib()).parent
+        except RuntimeError:
+            pass  # layouts without a separate import library
+    return Path(tvm_ffi.__file__).parent / "lib"
+
+
+def get_object_name(source: Path, output_dir: Path) -> str:
+    """File name of the object ninja builds from ``source`` inside ``output_dir``.
+
+    The single definition shared by the ninja generator, ``JitSpecNvcc.get_object_paths``
+    and the compile_commands.json export.
+    """
+    object_suffix = ".cuda.o" if source.suffix == ".cu" else ".o"
+    obj_name = f"{source.parent.name}_{source.stem}{object_suffix}"
+    if is_windows and len(str(output_dir / obj_name)) > _WINDOWS_OBJECT_PATH_BUDGET:
+        # Module directories named after a 64-hex digest repeat the name in the object file name, which
+        # pushes the object (and its ``.d`` dependency file) past MAX_PATH. Keep a readable prefix and tell
+        # sources apart by a digest of the full source path; other objects keep their names.
+        tag = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:12]
+        obj_name = f"{source.stem[:32]}_{tag}{object_suffix}"
+    return obj_name
+
+
 def _ninja_windows_path(path) -> str:
     # In a ninja build line, ":" ends the outputs and a space separates paths.
     return str(path).replace("$", "$$").replace(" ", "$ ").replace(":\\", "$:\\")
@@ -500,11 +568,9 @@ def generate_ninja_build_for_op(
 
     if is_windows:
         python_lib_path = os.path.join(sys.base_exec_prefix, "libs")
-        tvm_ffi_lib_path = Path(tvm_ffi.__file__).parent / "lib"
+        tvm_ffi_lib_path = get_tvm_ffi_lib_dir()
         torch_lib_path = Path(torch.__file__).parent / "lib"
-        cuda_lib_arch = (
-            "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-        )
+        cuda_lib_arch = jit_env.windows_lib_arch()
         ldflags = [
             f'"/LIBPATH:{python_lib_path}"',
             f'"/LIBPATH:$cuda_home\\lib\\{cuda_lib_arch}"',
@@ -614,9 +680,7 @@ def generate_ninja_build_for_op(
     if embedded_cubins and is_windows:
         # The MSVC toolchain has no GNU ld/objcopy: write each cubin as its own
         # COFF object and link it next to the host objects.
-        coff_machine = (
-            "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-        )
+        coff_machine = jit_env.windows_lib_arch()
         embed_script = Path(__file__).with_name("embed_cubin_coff.py")
         lines.extend(
             [
@@ -668,16 +732,8 @@ def generate_ninja_build_for_op(
 
     objects = []
     for source in sources:
-        is_cuda = source.suffix == ".cu"
-        object_suffix = ".cuda.o" if is_cuda else ".o"
-        cmd = "cuda_compile" if is_cuda else "compile"
-        obj_name = f"{source.parent.name}_{source.stem}{object_suffix}"
-        if is_windows and len(str(output_dir / obj_name)) > _WINDOWS_OBJECT_PATH_BUDGET:
-            # Module directories named after a 64-hex digest repeat the name in the object file name, which
-            # pushes the object (and its ``.d`` dependency file) past MAX_PATH. Keep a readable prefix and tell
-            # sources apart by a digest of the full source path; other objects keep their names.
-            tag = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:12]
-            obj_name = f"{source.stem[:32]}_{tag}{object_suffix}"
+        cmd = "cuda_compile" if source.suffix == ".cu" else "compile"
+        obj_name = get_object_name(source, output_dir)
         obj = ninja_path((output_dir / obj_name).resolve())
         objects.append(obj)
         lines.append(f"build {obj}: {cmd} {ninja_path(source.resolve())}")

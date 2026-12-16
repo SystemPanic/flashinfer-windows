@@ -240,7 +240,8 @@ def _get_host_cpu_arch() -> str:
     """Return CPU architecture string matching artifactory layout."""
     import platform
 
-    machine = platform.machine()
+    # Windows on Arm reports "ARM64".
+    machine = platform.machine().lower()
     if machine in ("aarch64", "arm64"):
         return "aarch64"
     return "x86_64"

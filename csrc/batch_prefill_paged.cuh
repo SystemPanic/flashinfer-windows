@@ -149,11 +149,16 @@ void BatchPrefillWithPagedKVCacheRun(TensorView float_workspace_buffer,
         if constexpr (PAGED_KV_STRIDE_MODE == PAGED_KV_STRIDE_MODE_RUNTIME) {
           DISPATCH_BOOL(kv_strides_are_identical, SAME_KV_STRIDES, [&] {
             DISPATCH_CTA_TILE_Q(plan_info.cta_tile_q, CTA_TILE_Q, {
-              status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
-                  /*SAME_KV_STRIDES=*/SAME_KV_STRIDES, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO,
-                  POS_ENCODING_MODE, /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE,
-                  USE_TOKEN_HEAD_SF, AttentionVariant, PagedParams>(params, tmp_v, tmp_s,
-                                                                    enable_pdl, stream);
+              if constexpr (kCtaTileQInstantiated<CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO>) {
+                status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
+                    /*SAME_KV_STRIDES=*/SAME_KV_STRIDES, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO,
+                    POS_ENCODING_MODE, /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE,
+                    USE_TOKEN_HEAD_SF, AttentionVariant, PagedParams>(params, tmp_v, tmp_s,
+                                                                      enable_pdl, stream);
+              } else {
+                // Unreachable: the planner never selects this tile for this head_dim.
+                status = cudaErrorNotSupported;
+              }
             });
             return true;
           });
@@ -163,17 +168,27 @@ void BatchPrefillWithPagedKVCacheRun(TensorView float_workspace_buffer,
                  "tensors to have identical strides in every dimension; route unequal layouts "
                  "through the independent paged module.";
           DISPATCH_CTA_TILE_Q(plan_info.cta_tile_q, CTA_TILE_Q, {
-            status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
-                /*SAME_KV_STRIDES=*/true, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO, POS_ENCODING_MODE,
-                /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE, USE_TOKEN_HEAD_SF,
-                AttentionVariant, PagedParams>(params, tmp_v, tmp_s, enable_pdl, stream);
+            if constexpr (kCtaTileQInstantiated<CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO>) {
+              status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
+                  /*SAME_KV_STRIDES=*/true, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO, POS_ENCODING_MODE,
+                  /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE, USE_TOKEN_HEAD_SF,
+                  AttentionVariant, PagedParams>(params, tmp_v, tmp_s, enable_pdl, stream);
+            } else {
+              // Unreachable: the planner never selects this tile for this head_dim.
+              status = cudaErrorNotSupported;
+            }
           });
         } else if constexpr (PAGED_KV_STRIDE_MODE == PAGED_KV_STRIDE_MODE_INDEPENDENT) {
           DISPATCH_CTA_TILE_Q(plan_info.cta_tile_q, CTA_TILE_Q, {
-            status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
-                /*SAME_KV_STRIDES=*/false, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO, POS_ENCODING_MODE,
-                /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE, USE_TOKEN_HEAD_SF,
-                AttentionVariant, PagedParams>(params, tmp_v, tmp_s, enable_pdl, stream);
+            if constexpr (kCtaTileQInstantiated<CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO>) {
+              status = flashinfer::BatchPrefillWithPagedKVCacheDispatched<
+                  /*SAME_KV_STRIDES=*/false, CTA_TILE_Q, HEAD_DIM_QK, HEAD_DIM_VO, POS_ENCODING_MODE,
+                  /*use_fp16_qk_reduction=*/USE_FP16_QK_REDUCTION, MASK_MODE, USE_TOKEN_HEAD_SF,
+                  AttentionVariant, PagedParams>(params, tmp_v, tmp_s, enable_pdl, stream);
+            } else {
+              // Unreachable: the planner never selects this tile for this head_dim.
+              status = cudaErrorNotSupported;
+            }
           });
         }
 

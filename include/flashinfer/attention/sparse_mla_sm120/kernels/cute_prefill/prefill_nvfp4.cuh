@@ -18,6 +18,8 @@
 
 #include <cutlass/arch/barrier.h>
 
+#include <cuda/std/limits>
+
 #include "../../common/lse.cuh"
 #include "../../common/zero_row.cuh"
 #include "../../compute/nvfp4_vt.cuh"
@@ -589,7 +591,7 @@ __global__ void __launch_bounds__(STREAMING_BLOCK_THREADS, 1) sparse_mla_prefill
   if (warp_id == 0 && tid == 0) {
 #pragma unroll
     for (int group = 0; group < VALID_HEAD_GROUPS; ++group) {
-      constexpr float empty_lse = -INFINITY;
+      constexpr float empty_lse = -cuda::std::numeric_limits<float>::infinity();
       float lse0 = rSum(0, group) > 0.f ? log2f(rSum(0, group)) + rMax(0, group) : empty_lse;
       float lse1 = rSum(1, group) > 0.f ? log2f(rSum(1, group)) + rMax(1, group) : empty_lse;
       float output_scale0 = 1.f;

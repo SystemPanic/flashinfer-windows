@@ -523,14 +523,11 @@ class JitSpecNvcc(JitSpec):
         return (self.jit_library_path,)
 
     def get_object_paths(self) -> List[Path]:
-        object_paths = []
+        from .cpp_ext import get_object_name
+
+        # Same object names the ninja file uses, including the shortened Windows ones.
         jit_dir = self.build_dir
-        for source in self.sources:
-            is_cuda = source.suffix == ".cu"
-            object_suffix = ".cuda.o" if is_cuda else ".o"
-            obj_name = f"{source.parent.name}_{source.stem}{object_suffix}"
-            object_paths.append(jit_dir / obj_name)
-        return object_paths
+        return [jit_dir / get_object_name(source, jit_dir) for source in self.sources]
 
     @property
     def aot_path(self) -> Path:
@@ -635,6 +632,7 @@ class JitSpecNvcc(JitSpec):
             is_cold_build = not self.jit_library_path.exists()
             self.write_ninja()
             if is_cold_build:
+                logger.debug_once("No cached build at %s", str(self.jit_library_path))
                 logger.info_once(
                     "Building JIT module %s; this can take several minutes on "
                     "first use.",
@@ -662,6 +660,7 @@ class JitSpecNvcc(JitSpec):
             build_common_cuda_flags,
             build_cflags,
             build_cuda_cflags,
+            get_object_name,
             is_windows,
         )
 
@@ -729,13 +728,11 @@ class JitSpecNvcc(JitSpec):
                 flags = cuda_cflags_by_source.get(
                     source.resolve(), cuda_cflags_expanded
                 )
-                object_suffix = ".cuda.o"
             else:
                 compiler = cxx
                 flags = cflags_expanded
-                object_suffix = ".o"
 
-            obj_name = source.with_suffix(object_suffix).name
+            obj_name = get_object_name(source, self.build_dir)
             output_file = os.path.join(build_dir, obj_name)
 
             # Build the command string

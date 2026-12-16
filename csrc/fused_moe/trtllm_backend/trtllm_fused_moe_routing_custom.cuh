@@ -1774,7 +1774,8 @@ __global__ void __launch_bounds__(
       ExpertSelect::template apply<BaseType, InputT, VecSize, KernelParams::MaxNumTopExperts>(
           warp, warpTopKScore, warpTopKExpertIdx, laneIdx, params.mNumExperts, params.mTopK,
           params.mPtrScores + scoreOffset, params);
-      laneTopKScore = laneIdx < params.mTopK ? warpTopKScore[laneIdx] : BaseType{-INFINITY};
+      laneTopKScore = laneIdx < params.mTopK ? warpTopKScore[laneIdx]
+                                             : BaseType{-std::numeric_limits<float>::infinity()};
       laneTopKExpertIdx = laneIdx < params.mTopK ? warpTopKExpertIdx[laneIdx] : -1;
     }
 

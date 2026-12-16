@@ -66,6 +66,11 @@ _WINDOWS_URI_TOKENS = (
     ("use_logits_cap_", "lc_"),
     ("use_profiler_", "pr_"),
     ("profiler_", "pr_"),
+    ("_token_head_sf", "_ths"),
+    ("_planabi2", "_ab2"),
+    ("_paged_kv_stride_independent", "_pksi"),
+    ("_kv_stride_independent", "_ksi"),
+    ("_kv_stride_equal", "_kse"),
 )
 
 
@@ -216,9 +221,8 @@ def _get_batch_prefill_module_uri(
 ) -> str:
     """Return a content-unique URI for one validated batch-prefill artifact."""
     _validate_batch_prefill_module_mode(backend, paged_kv_stride_mode, module_surface)
-    return (
-        base_uri
-        + _BATCH_PREFILL_MODULE_URI_SUFFIX[(paged_kv_stride_mode, module_surface)]
+    return base_uri + _uri(
+        _BATCH_PREFILL_MODULE_URI_SUFFIX[(paged_kv_stride_mode, module_surface)]
     )
 
 
@@ -2146,7 +2150,9 @@ def gen_customize_batch_prefill_module(
         "use_fp16_qk_reduction": str(use_fp16_qk_reduction).lower(),
         "use_token_head_sf": str(use_token_head_sf).lower(),
         "paged_kv_stride_mode": paged_kv_stride_mode,
-        "instantiate_all_cta_tiles": is_windows,
+        # The batch-prefill dispatchers skip the tiles that are never instantiated
+        # (kCtaTileQInstantiated), so MSVC links without building the unreachable ones.
+        "instantiate_all_cta_tiles": False,
         "same_kv_strides_values": {
             "runtime": ["true", "false"],
             "equal": ["true"],

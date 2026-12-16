@@ -56,6 +56,7 @@ def gen_moe_utils_module() -> JitSpec:
     checksum = get_artifact(
         f"{ArtifactPath.TRTLLM_GEN_BMM}/checksums.txt", CheckSumHash.TRTLLM_GEN_BMM
     )
+    assert checksum, "Failed to get checksums.txt"
     bmm_export_path = f"{ArtifactPath.TRTLLM_GEN_BMM}/include/trtllmGen_bmm_export"
     for header in BMM_EXPORT_HEADERS:
         h = get_artifact(f"{bmm_export_path}/{header}", get_meta_hash(checksum, header))

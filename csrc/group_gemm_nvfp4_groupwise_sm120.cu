@@ -29,6 +29,20 @@ using namespace flashinfer;
     return false;                                  \
   }()
 
+// tile_n 32 and 64 do not build with the MSVC host compiler: the TMA scale-factor
+// SmemLayoutAtom of CUTLASS's grouped (array) SM120 blockscaled collective degenerates to size 0
+// (static_assert in copy_traits_sm90_tma.hpp). Keep in sync with the kernel_inst template.
+#if defined(_WIN32)
+#define DISPATCH_TILE_N(tile_n, TILE_N, ...)       \
+  [&]() -> bool {                                  \
+    if (tile_n == 128) {                           \
+      constexpr int TILE_N = 128;                  \
+      return __VA_ARGS__();                        \
+    }                                              \
+    TVM_FFI_ICHECK(false) << "Unsupported TILE N"; \
+    return false;                                  \
+  }()
+#else
 #define DISPATCH_TILE_N(tile_n, TILE_N, ...)       \
   [&]() -> bool {                                  \
     if (tile_n == 128) {                           \
@@ -44,6 +58,7 @@ using namespace flashinfer;
     TVM_FFI_ICHECK(false) << "Unsupported TILE N"; \
     return false;                                  \
   }()
+#endif
 
 #define DISPATCH_TILE_K(tile_k, TILE_K, ...)       \
   [&]() -> bool {                                  \

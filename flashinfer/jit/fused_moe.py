@@ -573,8 +573,21 @@ def gen_trtllm_gen_routing_module() -> JitSpec:
         / "batched_gemm"
         / "trtllmGen_bmm_export"
     )
-    ensure_symlink(symlink_path, jit_env.FLASHINFER_CUBIN_DIR / bmm_export_path)
-    verify_symlinked_headers(symlink_path, BMM_EXPORT_HEADERS, checksum)
+    canonical_export_path = jit_env.FLASHINFER_CUBIN_DIR / bmm_export_path
+    if is_windows:
+        # A symlink needs extra privileges on Windows, and the export headers assume a
+        # 64-bit long: compile against the patched overlay, like the other modules.
+        verify_symlinked_headers(canonical_export_path, BMM_EXPORT_HEADERS, checksum)
+        windows_header_overlay = get_windows_header_overlay(
+            canonical_export_path,
+            "trtllm_gen_routing",
+            BMM_EXPORT_HEADERS,
+            ("flashinfer", "trtllm", "batched_gemm", "trtllmGen_bmm_export"),
+        )
+    else:
+        ensure_symlink(symlink_path, canonical_export_path)
+        verify_symlinked_headers(symlink_path, BMM_EXPORT_HEADERS, checksum)
+        windows_header_overlay = None
 
     nvcc_flags = [
         "-DTLLM_GEN_EXPORT_INTERFACE",
@@ -609,6 +622,8 @@ def gen_trtllm_gen_routing_module() -> JitSpec:
         ],
         extra_cuda_cflags=nvcc_flags,
         extra_include_paths=[
+            # The overlay must precede FLASHINFER_CUBIN_DIR.
+            *([windows_header_overlay] if windows_header_overlay is not None else []),
             jit_env.FLASHINFER_CSRC_DIR,
             jit_env.FLASHINFER_CSRC_DIR / "nv_internal",
             jit_env.FLASHINFER_CSRC_DIR / "nv_internal/include",

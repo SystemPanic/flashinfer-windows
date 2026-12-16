@@ -83,6 +83,8 @@ def find_loaded_library(lib_name) -> Optional[str]:
     if platform.system() == "Windows":
         import torch.version as torch_version
 
+        from ..jit.env import windows_lib_arch
+
         if os.environ.get("CUDA_HOME"):
             cuda_path = os.environ.get("CUDA_HOME")
         elif os.environ.get("CUDA_ROOT"):
@@ -100,10 +102,7 @@ def find_loaded_library(lib_name) -> Optional[str]:
             cudart_version = torch_version.cuda.split(".")[0]
             if cudart_version < "12":
                 cudart_version += "0"
-            cuda_arch = (
-                "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-            )
-            arch_bin_path = os.path.join(cuda_path, "bin", cuda_arch)
+            arch_bin_path = os.path.join(cuda_path, "bin", windows_lib_arch())
             dll_bin_path = (
                 arch_bin_path
                 if os.path.exists(arch_bin_path)

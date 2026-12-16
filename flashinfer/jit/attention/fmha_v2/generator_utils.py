@@ -3797,10 +3797,22 @@ def generate_files(specs_names: list[tuple[kernel_spec, str, str, str]]) -> None
     if "CUDA_PATH" in os.environ:
         cmd[0] = os.environ["CUDA_PATH"] + "/bin/" + cmd[0]
     # print('Running command "{}" to build "bin/print_traits.exe":'.format(" ".join(cmd)))
-    subprocess.run(cmd, stdout=subprocess.PIPE, check=True)
+    result = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode != 0:
+        # cl.exe reports its errors on stdout; show them instead of only the exit code.
+        raise RuntimeError(
+            "nvcc failed to compile print_kernel_traits.cu\n"
+            f"Command: {subprocess.list2cmdline(cmd)}\n{result.stdout}"
+        )
     # print('Running "bin/print_traits.exe":')
     process = subprocess.run(
-        ["bin/print_traits.exe"], stdout=subprocess.PIPE, check=True
+        [os.path.abspath("bin/print_traits.exe")], stdout=subprocess.PIPE, check=True
     )
     output_str = process.stdout.decode("utf-8").strip()
     # this gives: kname, smem bytes, threads_per_cta, loop_step

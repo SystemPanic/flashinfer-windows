@@ -27,6 +27,7 @@ import os
 import pathlib
 import platform
 import re
+import sysconfig
 from dataclasses import dataclass
 from typing import Any, FrozenSet, Mapping, Optional, Tuple
 
@@ -341,6 +342,17 @@ def _provider_target_compatibility_score(
         is not None
     ]
     return max(scores) if scores else None
+
+
+def windows_lib_arch() -> str:
+    """``"arm64"`` or ``"x64"``: the CUDA ``lib``/``bin`` subfolder that matches this process.
+
+    Follows the architecture of the *Python process*, not the host CPU: an x64 Python running under
+    emulation on an ARM64 machine still loads, and links against, x64 libraries, while
+    ``platform.machine()`` reports the host there.
+    """
+    plat = sysconfig.get_platform().lower()  # e.g. "win-arm64", "win-amd64"
+    return "arm64" if plat.endswith(("arm64", "aarch64")) else "x64"
 
 
 def jit_library_name(module_name: str) -> str:
